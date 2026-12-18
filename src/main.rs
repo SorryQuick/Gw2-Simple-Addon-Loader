@@ -124,6 +124,8 @@ fn main() {
 
     log("Game has been launched.");
 
+    warn_on_crossover_backend_mismatch(&process);
+
     let syringe = Syringe::for_process(process);
 
     for dll in dlls {
@@ -149,6 +151,46 @@ fn main() {
             child.kill().ok();
         }
     }
+}
+
+/// CrossOver's "Auto" graphics setting picks a backend per program. It can run
+/// the game on DXMT and everything else in the bottle (Blish included) on
+/// D3DMetal, which has no shared texture support, so Blish dies with E_NOTIMPL.
+/// The backend is chosen on the host side, so it cannot be fixed from here.
+fn warn_on_crossover_backend_mismatch(game: &OwnedProcess) {
+    if env::var_os("CX_ROOT").is_none() {
+        return;
+    }
+    let game_uses_dxmt = matches!(game.find_module_by_name("winemetal.dll"), Ok(Some(_)));
+    let bottle_backend = env::var("CX_GRAPHICS_BACKEND").unwrap_or_default();
+    if !game_uses_dxmt || bottle_backend.eq_ignore_ascii_case("dxmt") {
+        return;
+    }
+
+    let message = "Guild Wars 2 is running on DXMT, but this CrossOver bottle's graphics backend is not set to DXMT. \
+BlishHUD will likely run on a different backend and crash with \"Could not create shared textures\". \
+To fix it, set the bottle's graphics backend to DXMT in CrossOver (instead of Auto), then start the loader again.";
+    log(&format!("WARNING: {}", message));
+
+    let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
+    let caption: Vec<u16> = "Gw2-Simple-Addon-Loader"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    std::thread::spawn(move || unsafe {
+        //MB_OK | MB_ICONWARNING | MB_SETFOREGROUND
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10030);
+    });
+}
+
+#[link(name = "user32")]
+extern "system" {
+    fn MessageBoxW(
+        hwnd: *mut std::ffi::c_void,
+        text: *const u16,
+        caption: *const u16,
+        kind: u32,
+    ) -> i32;
 }
 
 fn inject_dll(syringe: &Syringe, path: PathBuf) {
